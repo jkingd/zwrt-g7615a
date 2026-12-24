@@ -1,0 +1,134 @@
+name: Build ZWRT G7615A
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '.config'
+      - '.github/workflows/build.yml'
+
+permissions:
+  contents: write
+
+env:
+  ZWRT_REPO: https://github.com/fxfall/ZWRT.git
+  ZWRT_BRANCH: next
+  DEVICE_SLUG: zte_g7615a
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+
+    steps:
+      - name: Checkout build repo
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo swapoff -a || true
+          sudo rm -f /swapfile /swap.img /mnt/swapfile || true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+                      /usr/local/lib/node_modules /opt/az /usr/lib/llvm-1* \
+                      /usr/share/swift /usr/local/go 2>/dev/null || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get -y install --no-install-recommends \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler fastjar flex gawk gettext \
+            gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
+            libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano ninja-build \
+            p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
+            python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig \
+            texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
+
+      - name: Clone ZWRT source and install feeds
+        run: |
+          git clone --depth 1 -b "$ZWRT_BRANCH" "$ZWRT_REPO" openwrt
+          cd openwrt
+          git log -1 --pretty='%H %s'
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Apply .config and resolve
+        run: |
+          cp .config openwrt/.config
+          cd openwrt
+          make defconfig 2>&1 | tee defconfig.log
+          echo "===== target check ====="
+          grep -E '^CONFIG_TARGET_zte(_zx279133)?=|^CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615a=' .config
+          echo "===== dropped symbols (invalid in this tree) ====="
+          grep -i 'warning: unknown symbol' defconfig.log || echo "none"
+
+      - name: Verify package selection
+        run: |
+          cd openwrt
+          fail=0
+          warn=0
+          for p in luci-app-openclash ksmbd-server luci-app-ksmbd luci-app-lumen \
+                   luci-app-usteer luci-app-diskman; do
+            if grep -q "^CONFIG_PACKAGE_${p}=y" .config; then
+              echo "OK      $p"
+            else
+              echo "::error::required package dropped: $p"
+              fail=$((fail+1))
+            fi
+          done
+          for p in dnsmasq-full ip-full curl ca-bundle kmod-inet-diag kmod-nft-tproxy \
+                   kmod-nft-socket kmod-tun kmod-nft-fullcone kmod-npu-tun \
+                   luci-app-sqm sqm-scripts sqm-npu-policy luci-app-upnp \
+                   miniupnpd-nftables luci-app-ttyd luci-app-nlbwmon luci-app-wol \
+                   luci-app-autoreboot luci-app-arpbind kmod-fs-ntfs3 kmod-fs-exfat \
+                   kmod-usb-storage blkid lsblk wpad-openssl kmod-mt7915e; do
+            grep -q "^CONFIG_PACKAGE_${p}=y" .config || { echo "::warning::optional package dropped: $p"; warn=$((warn+1)); }
+          done
+          echo "required-missing=$fail optional-missing=$warn"
+          [ "$fail" -eq 0 ]
+
+      - name: Download package sources
+        run: |
+          cd openwrt
+          make download -j8 || make download -j1 V=s
+
+      - name: Compile firmware
+        run: |
+          cd openwrt
+          echo "cores: $(nproc)"
+          make -j"$(nproc)" || make -j1 V=s
+
+      - name: Collect images
+        run: |
+          mkdir -p out
+          cp -v openwrt/bin/targets/zte/zx279133/*sysupgrade* out/ 2>/dev/null || true
+          cp -v openwrt/bin/targets/zte/zx279133/*initramfs* out/ 2>/dev/null || true
+          cp -v openwrt/bin/targets/zte/zx279133/sha256sums out/ 2>/dev/null || true
+          cp -v openwrt/bin/targets/zte/zx279133/profiles.json out/ 2>/dev/null || true
+          cp -v openwrt/.config out/config.built
+          ls -lh out/
+          test -n "$(ls -A out)" || { echo "::error::no image produced"; exit 1; }
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-g7615a-${{ github.run_number }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="zwrt-g7615a-r${{ github.run_number }}"
+          gh release create "$tag" out/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "ZWRT G7615A $tag" \
+            --notes "自动云编译 · 上游 fxfall/ZWRT@${ZWRT_BRANCH} · 机型 zte_g7615a · 构建号 ${{ github.run_number }}"
