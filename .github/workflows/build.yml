@@ -15,6 +15,11 @@ env:
   ZWRT_REPO: https://github.com/fxfall/ZWRT.git
   ZWRT_BRANCH: next
   DEVICE_SLUG: zte_g7615a
+  # 第三方包源，pin 到具体 commit，避免上游改名导致构建漂移
+  LUCKY_REPO: https://github.com/gdy666/luci-app-lucky.git
+  LUCKY_SHA: 6a45642e369c70d8eb4ecb7aba092e2787d42dfb
+  MAOFAN_REPO: https://github.com/huladabang/luci-theme-maofan.git
+  MAOFAN_SHA: a919f4376efcd5f7974105e0faa5c99c0899cd62
 
 jobs:
   build:
@@ -57,6 +62,25 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      - name: Add third-party packages
+        run: |
+          set -e
+          mkdir -p openwrt/package/custom
+          echo "== Lucky =="
+          git clone -q "$LUCKY_REPO" /tmp/lucky
+          git -C /tmp/lucky fetch -q --depth 1 origin "$LUCKY_SHA"
+          git -C /tmp/lucky checkout -q FETCH_HEAD
+          cp -r /tmp/lucky/lucky /tmp/lucky/luci-app-lucky openwrt/package/custom/
+          echo "== MaoFan =="
+          git clone -q "$MAOFAN_REPO" /tmp/maofan
+          git -C /tmp/maofan fetch -q --depth 1 origin "$MAOFAN_SHA"
+          git -C /tmp/maofan checkout -q FETCH_HEAD
+          cp -r /tmp/maofan/packages/luci-theme-maofan \
+                /tmp/maofan/packages/luci-app-maofan \
+                /tmp/maofan/packages/maofan-data \
+                /tmp/maofan/packages/maofan-stun openwrt/package/custom/
+          ls -1 openwrt/package/custom/
+
       - name: Apply .config and resolve
         run: |
           cp .config openwrt/.config
@@ -72,7 +96,8 @@ jobs:
           cd openwrt
           fail=0
           warn=0
-          for p in luci-app-openclash ksmbd-server luci-app-ksmbd luci-app-lumen \
+          for p in luci-app-openclash ksmbd-server luci-app-ksmbd luci-app-lucky lucky \
+                   luci-theme-maofan luci-app-maofan luci-app-vlmcsd vlmcsd \
                    luci-app-usteer luci-app-diskman; do
             if grep -q "^CONFIG_PACKAGE_${p}=y" .config; then
               echo "OK      $p"
@@ -83,10 +108,14 @@ jobs:
           done
           for p in dnsmasq-full ip-full curl ca-bundle kmod-inet-diag kmod-nft-tproxy \
                    kmod-nft-socket kmod-tun kmod-nft-fullcone kmod-npu-tun \
-                   luci-app-sqm sqm-scripts sqm-npu-policy luci-app-upnp \
-                   miniupnpd-nftables luci-app-ttyd luci-app-nlbwmon luci-app-wol \
-                   luci-app-autoreboot luci-app-arpbind kmod-fs-ntfs3 kmod-fs-exfat \
-                   kmod-usb-storage blkid lsblk wpad-openssl kmod-mt7915e; do
+                   luci-app-upnp miniupnpd-nftables luci-app-ttyd luci-app-nlbwmon \
+                   luci-app-wol luci-app-autoreboot luci-app-arpbind luci-app-watchcat \
+                   luci-app-hd-idle luci-app-p910nd p910nd kmod-usb-printer \
+                   udpxy luci-app-udpxy igmpproxy odhcp6c \
+                   maofan-data maofan-stun ucode-mod-uci ucode-mod-ubus \
+                   luci-compat luci-lua-runtime lua libubus-lua libuci-lua rpcd-mod-file \
+                   kmod-fs-ntfs3 kmod-fs-exfat kmod-usb-storage block-mount blkid lsblk \
+                   wpad-openssl kmod-mt7915e; do
             grep -q "^CONFIG_PACKAGE_${p}=y" .config || { echo "::warning::optional package dropped: $p"; warn=$((warn+1)); }
           done
           echo "required-missing=$fail optional-missing=$warn"
@@ -130,4 +159,4 @@ jobs:
           gh release create "$tag" out/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "ZWRT G7615A $tag" \
-            --notes "自动云编译 · 上游 fxfall/ZWRT@${ZWRT_BRANCH} · 机型 zte_g7615a · 构建号 ${{ github.run_number }}"
+            --notes "自动云编译 · 上游 fxfall/ZWRT@${ZWRT_BRANCH} · 机型 zte_g7615a · 构建号 ${{ github.run_number }} · 内置 Lucky + 猫点饭主题"
