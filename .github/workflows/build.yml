@@ -81,6 +81,16 @@ jobs:
                 /tmp/maofan/packages/maofan-stun openwrt/package/custom/
           ls -1 openwrt/package/custom/
 
+      # 机型 DEVICE_PACKAGES 会强制带入 npu-qos / sqm-npu-policy / luci-app-zte-sqm，
+      # 这里从设备包列表里剔除 SQM 相关项（保留 npu-qos 供 NPU 驱动侧使用）
+      - name: Drop ZTE SQM from device package list
+        run: |
+          set -e
+          f=openwrt/target/linux/zte/image/pon-onus.mk
+          sed -i 's/ sqm-npu-policy luci-app-zte-sqm luci-i18n-zte-sqm-zh-cn//' "$f"
+          echo "===== remaining qos refs in device packages ====="
+          grep -n 'zte-sqm\|sqm-npu-policy\|npu-qos' "$f" || echo "none"
+
       - name: Apply .config and resolve
         run: |
           cp .config openwrt/.config
@@ -111,12 +121,19 @@ jobs:
                    luci-app-upnp miniupnpd-nftables luci-app-ttyd luci-app-nlbwmon \
                    luci-app-wol luci-app-autoreboot luci-app-arpbind luci-app-watchcat \
                    luci-app-hd-idle luci-app-p910nd p910nd kmod-usb-printer \
-                   udpxy luci-app-udpxy igmpproxy odhcp6c \
                    maofan-data maofan-stun ucode-mod-uci ucode-mod-ubus \
                    luci-compat luci-lua-runtime lua libubus-lua libuci-lua rpcd-mod-file \
                    kmod-fs-ntfs3 kmod-fs-exfat kmod-usb-storage block-mount blkid lsblk \
                    wpad-openssl kmod-mt7915e; do
             grep -q "^CONFIG_PACKAGE_${p}=y" .config || { echo "::warning::optional package dropped: $p"; warn=$((warn+1)); }
+          done
+          echo "===== sanity: SQM / IPTV must be absent ====="
+          for p in luci-app-zte-sqm sqm-npu-policy luci-app-sqm sqm-scripts udpxy igmpproxy; do
+            if grep -q "^CONFIG_PACKAGE_${p}=y" .config; then
+              echo "::warning::still present: $p"
+            else
+              echo "absent  $p"
+            fi
           done
           echo "required-missing=$fail optional-missing=$warn"
           [ "$fail" -eq 0 ]
