@@ -91,6 +91,16 @@ jobs:
           echo "===== remaining qos refs in device packages ====="
           grep -n 'zte-sqm\|sqm-npu-policy\|npu-qos' "$f" || echo "none"
 
+      # 仓库内 files/ 为 rootfs 覆盖层：固件内置 PCDN 默认参数（全锥、关卸载、sysctl）
+      - name: Add rootfs files overlay
+        run: |
+          set -e
+          mkdir -p openwrt/files
+          cp -r files/. openwrt/files/
+          chmod +x openwrt/files/etc/uci-defaults/* || true
+          echo "===== overlay files ====="
+          find openwrt/files -type f | sort
+
       - name: Apply .config and resolve
         run: |
           cp .config openwrt/.config

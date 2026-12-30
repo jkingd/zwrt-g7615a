@@ -1,0 +1,42 @@
+# =============================================================================
+# 直连设备清单模板（不会自动执行）
+# -----------------------------------------------------------------------------
+# 用途：把 PCDN / NAS 固定 IP 与 MAC，并让它们拿到真实 DNS，
+#       避免被 OpenClash 的 fake-ip 解析成 198.18.x.x 导致不通。
+#
+# 用法：改好下面每一行的 MAC / IP / 名称后，复制到 /tmp/apply-devices.sh 执行：
+#   sh /tmp/apply-devices.sh
+# 执行完 dnsmasq 会重启，设备重新连接即可拿到固定 IP 与公共 DNS。
+# =============================================================================
+
+DEVICES="
+pcdn-1|AA:BB:CC:DD:EE:01|192.168.1.100
+pcdn-2|AA:BB:CC:DD:EE:02|192.168.1.101
+nas|AA:BB:CC:DD:EE:03|192.168.1.102
+"
+
+echo "$DEVICES" | while IFS='|' read -r name mac ip; do
+	[ -z "$name" ] && continue
+
+	# 1. DHCP 静态租约 + 下发真实 DNS（直连设备必须绕开 fake-ip）
+	uci -q delete dhcp.$name
+	uci set dhcp.$name=host
+	uci set dhcp.$name.name="$name"
+	uci set dhcp.$name.mac="$mac"
+	uci set dhcp.$name.ip="$ip"
+	uci add_list dhcp.$name.dhcp_option='6,223.5.5.5,119.29.29.29'
+
+	# 2. arpbind：把 IP 与 MAC 钉死，防止 IP 漂移让端口映射失效
+	uci add arpbind rule
+	uci set arpbind.@rule[-1].ipaddr="$ip"
+	uci set arpbind.@rule[-1].macaddr="$mac"
+	uci set arpbind.@rule[-1].comment="$name"
+done
+
+uci commit dhcp
+uci commit arpbind
+/etc/init.d/dnsmasq restart
+/etc/init.d/arpbind restart 2>/dev/null || true
+
+echo "done. 直连设备：$(echo "$DEVICES" | grep -c '|') 台"
+echo "记得在 OpenClash → 访问控制(ACL) 里只把手机/电脑加入代理名单"

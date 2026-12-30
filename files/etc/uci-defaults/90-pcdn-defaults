@@ -1,0 +1,34 @@
+#!/bin/sh
+# G7615A 首次启动默认值：全锥 NAT + 关闭流量卸载 + UPnP 端口段
+# 刷机后自动执行一次，执行成功后由 /etc/init.d/boot 删除
+
+# ---- 1. 全锥 NAT，关闭软/硬流量卸载 ----
+# PCDN 依赖 conntrack 判断 NAT 类型，卸载会让 fullcone 与 nlbwmon 统计失真
+if [ -f /etc/config/firewall ]; then
+	uci -q set firewall.@defaults[0].fullcone='1'
+	uci -q set firewall.@defaults[0].flow_offloading='0'
+	uci -q set firewall.@defaults[0].flow_offloading_hw='0'
+	uci -q commit firewall
+fi
+
+# ---- 2. UPnP：给 PCDN 客户端放开端口段 ----
+if [ -f /etc/config/upnpd ]; then
+	uci -q set upnpd.config.enabled='1'
+	uci -q set upnpd.config.external_port_range='1024-65535'
+	uci -q set upnpd.config.internal_port_range='1024-65535'
+	uci -q set upnpd.config.clean_ruleset_threshold='3600'
+	uci -q commit upnpd
+fi
+
+# ---- 3. 兜底：若机型仍带入 SQM，默认关闭 ----
+if [ -f /etc/config/sqm ]; then
+	uci -q set sqm.@queue[0].enabled='0' >/dev/null 2>&1
+	uci -q commit sqm
+fi
+
+# ---- 4. 应用 sysctl（部分分支不会自动读取 /etc/sysctl.d）----
+if [ -f /etc/sysctl.d/99-pcdn.conf ]; then
+	sysctl -p /etc/sysctl.d/99-pcdn.conf >/dev/null 2>&1
+fi
+
+exit 0
