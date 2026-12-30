@@ -121,6 +121,7 @@ jobs:
                    luci-app-upnp miniupnpd-nftables luci-app-ttyd luci-app-nlbwmon \
                    luci-app-wol luci-app-autoreboot luci-app-arpbind luci-app-watchcat \
                    luci-app-hd-idle luci-app-p910nd p910nd kmod-usb-printer \
+                   luci-app-wifischedule \
                    maofan-data maofan-stun ucode-mod-uci ucode-mod-ubus \
                    luci-compat luci-lua-runtime lua libubus-lua libuci-lua rpcd-mod-file \
                    kmod-fs-ntfs3 kmod-fs-exfat kmod-usb-storage block-mount blkid lsblk \
